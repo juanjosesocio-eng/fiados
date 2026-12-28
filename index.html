@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fiados</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 640px; margin: 0 auto; padding: 16px; background: #f7f5f0; color: #222; }
+  input, button { font-size: 16px; padding: 10px; border-radius: 8px; border: 1px solid #bbb; }
+  button { background: #1f6f50; color: white; border: none; cursor: pointer; }
+  button.gris { background: #666; }
+  button.rojo { background: #a33; padding: 6px 10px; }
+  form { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+  form input { flex: 1; min-width: 130px; }
+  .fila { display: flex; justify-content: space-between; align-items: center; gap: 8px; background: white; padding: 12px; margin-bottom: 8px; border-radius: 10px; }
+  .cliente { cursor: pointer; }
+  .total { font-size: 22px; font-weight: bold; }
+  .oculto { display: none; }
+</style>
+</head>
+<body>
+<h1>Fiados</h1>
+
+<section id="login">
+  <p id="aviso">Entra con tu cuenta de Google.</p>
+  <button id="entrar">Entrar con Google</button>
+</section>
+
+<section id="inicio" class="oculto">
+  <p class="total" id="totalGeneral"></p>
+  <form id="formCliente">
+    <input id="nombre" placeholder="Nombre del cliente" required>
+    <button>Agregar cliente</button>
+  </form>
+  <div id="listaClientes"></div>
+  <hr>
+  <button class="gris" id="descargar">Descargar copia</button>
+  <button class="gris" id="salir">Cerrar sesión</button>
+</section>
+
+<section id="detalle" class="oculto">
+  <button class="gris" id="volver">← Volver</button>
+  <h2 id="titulo"></h2>
+  <p class="total" id="totalCliente"></p>
+
+  <h3>Anotar fiado</h3>
+  <form id="formFiado">
+    <input id="producto" placeholder="Producto" required>
+    <input id="valor" type="number" min="1" step="1" placeholder="Valor" required>
+    <input id="fecha" type="date" required>
+    <button>Anotar</button>
+  </form>
+
+  <h3>Abonar o pagar</h3>
+  <form id="formAbono">
+    <input id="abono" type="number" min="1" step="1" placeholder="Cuánto paga" required>
+    <button>Guardar abono</button>
+  </form>
+
+  <h3>Historial</h3>
+  <div id="historial"></div>
+  <button class="rojo" id="borrarCliente">Borrar este cliente</button>
+</section>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
+import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged }
+  from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
+import { initializeFirestore, persistentLocalCache, collection, doc, addDoc, updateDoc, deleteDoc,
+  onSnapshot, arrayUnion, arrayRemove }
+  from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyCC3ak-eX6iuAOwVcy9KfSbNr34FSR9Kho",
+  authDomain: "fiados-tia.firebaseapp.com",
+  projectId: "fiados-tia",
+  appId: "1:36202520317:web:8ebc309d1f97feaf692894"
+};
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = initializeFirestore(app, { localCache: persistentLocalCache() });
+const coleccion = collection(db, "clientes");
+
+let clientes = [];
+let idActual = null; // el cliente que se está viendo
+let dejarDeEscuchar = null;
+
+const $ = id => document.getElementById(id);
+const pesos = n => "$" + n.toLocaleString("es-CO");
+const deuda = c => c.movimientos.reduce((s, m) => s + m.valor, 0);
+const actual = () => clientes.find(c => c.id === idActual);
+const fallo = e => alert("No se pudo guardar: " + e.message);
+
+function hoy() {
+  const d = new Date();
+  const dos = n => String(n).padStart(2, "0");
+  return d.getFullYear() + "-" + dos(d.getMonth() + 1) + "-" + dos(d.getDate());
+}
+
+function crearFila(texto, extra) {
+  const fila = document.createElement("div");
+  fila.className = "fila";
+  const span = document.createElement("span");
+  span.textContent = texto;
+  fila.append(span, extra);
+  return fila;
+}
+
+function ver(seccion) {
+  ["login", "inicio", "detalle"].forEach(id => $(id).classList.toggle("oculto", id !== seccion));
+}
+
+function mostrar() {
+  if (!auth.currentUser) return ver("login");
+  const cliente = actual();
+
+  if (!cliente) {
+    idActual = null;
+    ver("inicio");
+    $("totalGeneral").textContent = "Te deben: " + pesos(clientes.reduce((s, c) => s + deuda(c), 0));
+    $("listaClientes").replaceChildren(...clientes.map(c => {
+      const monto = document.createElement("strong");
+      monto.textContent = pesos(deuda(c));
+      const fila = crearFila(c.nombre, monto);
+      fila.classList.add("cliente");
+      fila.onclick = () => { idActual = c.id; $("fecha").value = hoy(); mostrar(); };
+      return fila;
+    }));
+    return;
+  }
+
+  ver("detalle");
+  $("titulo").textContent = cliente.nombre;
+  $("totalCliente").textContent = "Debe: " + pesos(deuda(cliente));
+  $("historial").replaceChildren(...cliente.movimientos.map(m => {
+    const borrar = document.createElement("button");
+    borrar.className = "rojo";
+    borrar.textContent = "Borrar";
+    borrar.onclick = () => {
+      if (confirm("¿Borrar " + m.producto + "?")) {
+        updateDoc(doc(db, "clientes", cliente.id), { movimientos: arrayRemove(m) }).catch(fallo);
+      }
+    };
+    return crearFila(m.fecha + " · " + m.producto + " · " + pesos(m.valor), borrar);
+  }).reverse());
+}
+
+// Cada movimiento lleva un id para que dos compras iguales no se confundan
+function anotar(producto, valor, fecha) {
+  const movimiento = { id: crypto.randomUUID(), producto, valor, fecha };
+  updateDoc(doc(db, "clientes", idActual), { movimientos: arrayUnion(movimiento) }).catch(fallo);
+}
+
+$("entrar").onclick = () => signInWithPopup(auth, new GoogleAuthProvider())
+  .catch(e => alert("No se pudo entrar: " + e.message));
+$("salir").onclick = () => signOut(auth);
+
+onAuthStateChanged(auth, usuario => {
+  if (dejarDeEscuchar) dejarDeEscuchar();
+  dejarDeEscuchar = null;
+  clientes = [];
+  idActual = null;
+  mostrar();
+  if (!usuario) return;
+  // Se actualiza solo cuando cambia algo en cualquier dispositivo
+  dejarDeEscuchar = onSnapshot(coleccion, datos => {
+    clientes = datos.docs.map(d => ({ id: d.id, ...d.data() }))
+      .sort((a, b) => a.nombre.localeCompare(b.nombre));
+    mostrar();
+  }, () => alert("Esta cuenta no tiene permiso para ver los fiados."));
+});
+
+$("formCliente").onsubmit = e => {
+  e.preventDefault();
+  const nombre = $("nombre").value.trim();
+  if (!nombre) return;
+  if (clientes.some(c => c.nombre.toLowerCase() === nombre.toLowerCase())) {
+    alert("Ese cliente ya existe.");
+    return;
+  }
+  addDoc(coleccion, { nombre, movimientos: [] }).catch(fallo);
+  e.target.reset();
+};
+
+$("formFiado").onsubmit = e => {
+  e.preventDefault();
+  const producto = $("producto").value.trim();
+  if (!producto) return;
+  anotar(producto, Number($("valor").value), $("fecha").value);
+  e.target.reset();
+  $("fecha").value = hoy();
+};
+
+$("formAbono").onsubmit = e => {
+  e.preventDefault();
+  const pago = Number($("abono").value);
+  if (pago > deuda(actual())) {
+    alert("El abono es mayor que la deuda.");
+    return;
+  }
+  anotar("Abono", -pago, hoy());
+  e.target.reset();
+};
+
+$("volver").onclick = () => { idActual = null; mostrar(); };
+
+$("borrarCliente").onclick = () => {
+  const cliente = actual();
+  if (confirm("¿Borrar a " + cliente.nombre + " y todo su historial?")) {
+    idActual = null;
+    deleteDoc(doc(db, "clientes", cliente.id)).catch(fallo);
+  }
+};
+
+$("descargar").onclick = () => {
+  const enlace = document.createElement("a");
+  enlace.href = URL.createObjectURL(new Blob([JSON.stringify(clientes, null, 2)], { type: "application/json" }));
+  enlace.download = "copia-fiados-" + hoy() + ".json";
+  enlace.click();
+};
+</script>
+</body>
+</html>
