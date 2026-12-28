@@ -15,7 +15,7 @@
   .fila { display: flex; justify-content: space-between; align-items: center; gap: 8px; background: white; padding: 12px; margin-bottom: 8px; border-radius: 10px; }
   .cliente { cursor: pointer; }
   .total { font-size: 22px; font-weight: bold; }
-  .oculto { display: none; }
+  .oculto, body.cliente-ve .solo-admin { display: none !important; }
 </style>
 </head>
 <body>
@@ -28,13 +28,14 @@
 
 <section id="inicio" class="oculto">
   <p class="total" id="totalGeneral"></p>
-  <form id="formCliente">
+  <p id="sinCuenta"></p>
+  <form id="formCliente" class="solo-admin">
     <input id="nombre" placeholder="Nombre del cliente" required>
     <button>Agregar cliente</button>
   </form>
   <div id="listaClientes"></div>
   <hr>
-  <button class="gris" id="descargar">Descargar copia</button>
+  <button class="gris solo-admin" id="descargar">Descargar copia</button>
   <button class="gris" id="salir">Cerrar sesión</button>
 </section>
 
@@ -42,6 +43,14 @@
   <button class="gris" id="volver">← Volver</button>
   <h2 id="titulo"></h2>
   <p class="total" id="totalCliente"></p>
+  <button id="recibo">Descargar recibo</button>
+
+  <div class="solo-admin">
+  <h3>Correo del cliente (para que vea su cuenta)</h3>
+  <form id="formCorreo">
+    <input id="correo" type="email" placeholder="cliente@gmail.com">
+    <button>Guardar correo</button>
+  </form>
 
   <h3>Anotar fiado</h3>
   <form id="formFiado">
@@ -57,16 +66,18 @@
     <button>Guardar abono</button>
   </form>
 
+  </div>
+
   <h3>Historial</h3>
   <div id="historial"></div>
-  <button class="rojo" id="borrarCliente">Borrar este cliente</button>
+  <button class="rojo solo-admin" id="borrarCliente">Borrar este cliente</button>
 </section>
 
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged }
   from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
-import { initializeFirestore, persistentLocalCache, collection, doc, addDoc, updateDoc, deleteDoc,
+import { getFirestore, query, where, collection, doc, addDoc, updateDoc, deleteDoc,
   onSnapshot, arrayUnion, arrayRemove }
   from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
 
@@ -79,12 +90,13 @@ const firebaseConfig = {
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
-const db = initializeFirestore(app, { localCache: persistentLocalCache() });
+const db = getFirestore(app);
 const coleccion = collection(db, "clientes");
 
 let clientes = [];
 let idActual = null; // el cliente que se está viendo
 let dejarDeEscuchar = null;
+let esAdmin = false;
 
 const $ = id => document.getElementById(id);
 const pesos = n => "$" + n.toLocaleString("es-CO");
@@ -113,18 +125,23 @@ function ver(seccion) {
 
 function mostrar() {
   if (!auth.currentUser) return ver("login");
+  document.body.classList.toggle("cliente-ve", !esAdmin);
+  // Un cliente con una sola cuenta la ve de una vez
+  if (!esAdmin && clientes.length === 1 && idActual !== clientes[0].id) idActual = clientes[0].id;
+  $("volver").classList.toggle("oculto", !esAdmin && clientes.length === 1);
   const cliente = actual();
 
   if (!cliente) {
     idActual = null;
     ver("inicio");
-    $("totalGeneral").textContent = "Te deben: " + pesos(clientes.reduce((s, c) => s + deuda(c), 0));
+    $("sinCuenta").textContent = !esAdmin && !clientes.length ? "No hay fiados registrados con este correo." : "";
+    $("totalGeneral").textContent = (esAdmin ? "Te deben: " : "Debes: ") + pesos(clientes.reduce((s, c) => s + deuda(c), 0));
     $("listaClientes").replaceChildren(...clientes.map(c => {
       const monto = document.createElement("strong");
       monto.textContent = pesos(deuda(c));
       const fila = crearFila(c.nombre, monto);
       fila.classList.add("cliente");
-      fila.onclick = () => { idActual = c.id; $("fecha").value = hoy(); mostrar(); };
+      fila.onclick = () => { idActual = c.id; $("fecha").value = hoy(); $("correo").value = c.correo || ""; mostrar(); };
       return fila;
     }));
     return;
@@ -133,9 +150,10 @@ function mostrar() {
   ver("detalle");
   $("titulo").textContent = cliente.nombre;
   $("totalCliente").textContent = "Debe: " + pesos(deuda(cliente));
+  $("sinCuenta").textContent = "";
   $("historial").replaceChildren(...cliente.movimientos.map(m => {
     const borrar = document.createElement("button");
-    borrar.className = "rojo";
+    borrar.className = "rojo solo-admin";
     borrar.textContent = "Borrar";
     borrar.onclick = () => {
       if (confirm("¿Borrar " + m.producto + "?")) {
@@ -161,15 +179,92 @@ onAuthStateChanged(auth, usuario => {
   dejarDeEscuchar = null;
   clientes = [];
   idActual = null;
-  mostrar();
-  if (!usuario) return;
-  // Se actualiza solo cuando cambia algo en cualquier dispositivo
-  dejarDeEscuchar = onSnapshot(coleccion, datos => {
+  esAdmin = false;
+  $("sinCuenta").textContent = "";
+  $("listaClientes").replaceChildren();
+  $("totalGeneral").textContent = "";
+  if (!usuario) return mostrar();
+  ver("login");
+  $("aviso").textContent = "Cargando...";
+
+  const recibir = (datos, admin) => {
+    esAdmin = admin;
+    $("aviso").textContent = "Entra con tu cuenta de Google.";
     clientes = datos.docs.map(d => ({ id: d.id, ...d.data() }))
       .sort((a, b) => a.nombre.localeCompare(b.nombre));
     mostrar();
-  }, () => alert("Esta cuenta no tiene permiso para ver los fiados."));
+  };
+  // Primero se pide todo (solo lo permiten las reglas a los dueños).
+  // Si lo rechazan, se pide únicamente lo del correo que entró.
+  dejarDeEscuchar = onSnapshot(coleccion, datos => recibir(datos, true), () => {
+    const soloLoMio = query(coleccion, where("correo", "==", usuario.email));
+    dejarDeEscuchar = onSnapshot(soloLoMio, datos => recibir(datos, false),
+      e => alert("No se pudieron cargar los fiados: " + e.message));
+  });
 });
+
+$("formCorreo").onsubmit = e => {
+  e.preventDefault();
+  const correo = $("correo").value.trim().toLowerCase();
+  updateDoc(doc(db, "clientes", idActual), { correo })
+    .then(() => alert("Correo guardado.")).catch(fallo);
+};
+
+// El recibo es una imagen: fecha, valor, producto y el total a pagar
+$("recibo").onclick = () => {
+  const cliente = actual();
+  const ordenados = [...cliente.movimientos].sort((a, b) => a.fecha.localeCompare(b.fecha));
+  // Solo lo pendiente: desde la última vez que la cuenta quedó en cero
+  let suma = 0, desde = 0;
+  ordenados.forEach((m, i) => { suma += m.valor; if (suma === 0) desde = i + 1; });
+  const filas = ordenados.slice(desde);
+
+  const lienzo = document.createElement("canvas");
+  const c = lienzo.getContext("2d");
+  c.font = "22px sans-serif";
+  // Parte los nombres largos en varios renglones
+  const partir = texto => {
+    const lineas = [""];
+    for (const letra of texto) {
+      if (c.measureText(lineas.at(-1) + letra).width > 300) lineas.push("");
+      lineas[lineas.length - 1] += letra;
+    }
+    return lineas;
+  };
+  const lineas = filas.map(m => partir(m.producto));
+  lienzo.width = 640;
+  lienzo.height = 260 + lineas.reduce((t, l) => t + l.length * 30 + 8, 0);
+
+  c.fillStyle = "white";
+  c.fillRect(0, 0, lienzo.width, lienzo.height);
+  c.fillStyle = "black";
+  c.font = "bold 30px sans-serif";
+  c.fillText("Recibo de fiados", 24, 48);
+  c.font = "22px sans-serif";
+  c.fillText(cliente.nombre, 24, 86);
+  c.fillText("Fecha del recibo: " + hoy(), 24, 116);
+  c.font = "bold 22px sans-serif";
+  c.fillText("Fecha", 24, 164);
+  c.fillText("Valor", 170, 164);
+  c.fillText("Producto", 316, 164);
+  c.fillRect(24, 176, 592, 2);
+  c.font = "22px sans-serif";
+  let y = 208;
+  filas.forEach((m, i) => {
+    c.fillText(m.fecha, 24, y);
+    c.fillText(pesos(m.valor), 170, y);
+    lineas[i].forEach((linea, j) => c.fillText(linea, 316, y + j * 30));
+    y += lineas[i].length * 30 + 8;
+  });
+  c.fillRect(24, y - 14, 592, 2);
+  c.font = "bold 28px sans-serif";
+  c.fillText("Total a pagar: " + pesos(deuda(cliente)), 24, y + 30);
+
+  const enlace = document.createElement("a");
+  enlace.href = lienzo.toDataURL("image/png");
+  enlace.download = "recibo-" + cliente.nombre + "-" + hoy() + ".png";
+  enlace.click();
+};
 
 $("formCliente").onsubmit = e => {
   e.preventDefault();
