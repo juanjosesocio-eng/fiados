@@ -5,16 +5,27 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Fiados</title>
 <style>
-  body { font-family: system-ui, sans-serif; max-width: 640px; margin: 0 auto; padding: 16px; background: #f7f5f0; color: #222; }
-  input, button { font-size: 16px; padding: 10px; border-radius: 8px; border: 1px solid #bbb; }
-  button { background: #1f6f50; color: white; border: none; cursor: pointer; }
-  button.gris { background: #666; }
-  button.rojo { background: #a33; padding: 6px 10px; }
+  /* 60% fondo, 30% tarjetas, 10% acento. Cambia los colores solo aquí */
+  :root { --fondo: #2B1B33; --tarjeta: #C8C0B7; --acento: #FF8C12; --claro: #F5F1EC; --oscuro: #1A0F20; }
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, sans-serif; max-width: 640px; margin: 0 auto; padding: 16px; background: var(--fondo); color: var(--claro); min-height: 100vh; }
+  input, button { font-size: 16px; padding: 10px; border-radius: 10px; border: 1px solid var(--tarjeta); }
+  input { background: var(--claro); color: var(--oscuro); min-width: 0; }
+  button { background: var(--acento); border-color: var(--acento); color: var(--oscuro); font-weight: bold; cursor: pointer; }
+  button.gris { background: transparent; border-color: var(--tarjeta); color: var(--claro); }
+  button.rojo { background: transparent; border-color: #8a1f1f; color: #8a1f1f; padding: 4px 8px; font-size: 14px; }
+  #borrarCliente { border-color: #ff9b9b; color: #ff9b9b; margin-top: 16px; }
   form { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
   form input { flex: 1; min-width: 130px; }
-  .fila { display: flex; justify-content: space-between; align-items: center; gap: 8px; background: white; padding: 12px; margin-bottom: 8px; border-radius: 10px; }
+  .fila, .encabezado { display: flex; align-items: center; gap: 10px; padding: 12px; }
+  .fila { background: var(--tarjeta); color: var(--oscuro); margin-bottom: 8px; border-radius: 12px; }
+  .encabezado { white-space: nowrap; color: var(--acento); font-weight: bold; font-size: 13px; text-transform: uppercase; padding-bottom: 6px; }
+  .col-fecha { width: 70px; flex: none; font-size: 14px; }
+  .col-texto { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .col-valor { width: 78px; flex: none; text-align: right; font-weight: bold; }
+  .col-boton { width: 62px; flex: none; text-align: right; }
   .cliente { cursor: pointer; }
-  .total { font-size: 22px; font-weight: bold; }
+  .total { font-size: 26px; font-weight: bold; color: var(--acento); }
   .oculto, body.cliente-ve .solo-admin { display: none !important; }
 </style>
 </head>
@@ -33,6 +44,7 @@
     <input id="nombre" placeholder="Nombre del cliente" required>
     <button>Agregar cliente</button>
   </form>
+  <div class="encabezado"><span class="col-texto">Cliente</span><span class="col-valor">Debe</span></div>
   <div id="listaClientes"></div>
   <hr>
   <button class="gris solo-admin" id="descargar">Descargar copia</button>
@@ -69,6 +81,7 @@
   </div>
 
   <h3>Historial</h3>
+  <div class="encabezado"><span class="col-fecha">Fecha</span><span class="col-texto">Producto</span><span class="col-valor">Valor</span><span class="col-boton solo-admin"></span></div>
   <div id="historial"></div>
   <button class="rojo solo-admin" id="borrarCliente">Borrar este cliente</button>
 </section>
@@ -110,14 +123,20 @@ function hoy() {
   return d.getFullYear() + "-" + dos(d.getMonth() + 1) + "-" + dos(d.getDate());
 }
 
-function crearFila(texto, extra) {
+// Arma una fila con una celda por columna
+function crearFila(...celdas) {
   const fila = document.createElement("div");
   fila.className = "fila";
-  const span = document.createElement("span");
-  span.textContent = texto;
-  fila.append(span, extra);
+  celdas.forEach(([clase, contenido]) => {
+    const celda = document.createElement("span");
+    celda.className = clase;
+    celda.append(contenido);
+    fila.append(celda);
+  });
   return fila;
 }
+
+const fechaCorta = f => f.slice(2).split("-").reverse().join("/");
 
 function ver(seccion) {
   ["login", "inicio", "detalle"].forEach(id => $(id).classList.toggle("oculto", id !== seccion));
@@ -137,9 +156,7 @@ function mostrar() {
     $("sinCuenta").textContent = !esAdmin && !clientes.length ? "No hay fiados registrados con este correo." : "";
     $("totalGeneral").textContent = (esAdmin ? "Te deben: " : "Debes: ") + pesos(clientes.reduce((s, c) => s + deuda(c), 0));
     $("listaClientes").replaceChildren(...clientes.map(c => {
-      const monto = document.createElement("strong");
-      monto.textContent = pesos(deuda(c));
-      const fila = crearFila(c.nombre, monto);
+      const fila = crearFila(["col-texto", c.nombre], ["col-valor", pesos(deuda(c))]);
       fila.classList.add("cliente");
       fila.onclick = () => { idActual = c.id; $("fecha").value = hoy(); $("correo").value = c.correo || ""; mostrar(); };
       return fila;
@@ -153,14 +170,15 @@ function mostrar() {
   $("sinCuenta").textContent = "";
   $("historial").replaceChildren(...cliente.movimientos.map(m => {
     const borrar = document.createElement("button");
-    borrar.className = "rojo solo-admin";
+    borrar.className = "rojo";
     borrar.textContent = "Borrar";
     borrar.onclick = () => {
       if (confirm("¿Borrar " + m.producto + "?")) {
         updateDoc(doc(db, "clientes", cliente.id), { movimientos: arrayRemove(m) }).catch(fallo);
       }
     };
-    return crearFila(m.fecha + " · " + m.producto + " · " + pesos(m.valor), borrar);
+    return crearFila(["col-fecha", fechaCorta(m.fecha)], ["col-texto", m.producto],
+      ["col-valor", pesos(m.valor)], ["col-boton solo-admin", borrar]);
   }).reverse());
 }
 
