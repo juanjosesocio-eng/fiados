@@ -32,6 +32,7 @@
   .col-valor { width: 78px; flex: none; text-align: right; font-weight: bold; }
   .col-boton { width: 62px; flex: none; text-align: right; }
   .cliente { cursor: pointer; }
+  #buscar { width: 100%; margin-bottom: 8px; }
   .total { font-size: 26px; font-weight: bold; color: var(--acento); }
   .oculto, body.cliente-ve .solo-admin { display: none !important; }
 </style>
@@ -51,6 +52,7 @@
     <input id="nombre" placeholder="Nombre del cliente" required>
     <button>Agregar cliente</button>
   </form>
+  <input id="buscar" class="solo-admin" type="search" placeholder="Buscar cliente" autocomplete="off">
   <div class="encabezado"><span class="col-texto">Cliente</span><span class="col-valor">Debe</span></div>
   <div id="listaClientes"></div>
   <details class="solo-admin">
@@ -247,10 +249,13 @@ function mostrar() {
     ver("inicio");
     $("sinCuenta").textContent = !esAdmin && !clientes.length ? "No hay fiados registrados con este correo." : "";
     $("totalGeneral").textContent = (esAdmin ? "Te deben: " : "Debes: ") + pesos(clientes.reduce((s, c) => s + deuda(c), 0));
-    $("listaClientes").replaceChildren(...clientes.map(c => {
+    // Muestra los nombres que tengan una palabra que empiece por lo escrito
+    const buscado = clave($("buscar").value);
+    const visibles = clientes.filter(c => (" " + clave(c.nombre)).includes(" " + buscado));
+    $("listaClientes").replaceChildren(...visibles.map(c => {
       const fila = crearFila(["col-texto", c.nombre], ["col-valor", pesos(deuda(c))]);
       fila.classList.add("cliente");
-      fila.onclick = () => { idActual = c.id; $("formFiado").reset(); $("subtotal").textContent = ""; $("pista").textContent = ""; autollenado = false; $("fecha").value = hoy(); $("correo").value = c.correo || ""; mostrar(); };
+      fila.onclick = () => { idActual = c.id; $("buscar").value = ""; $("formFiado").reset(); $("subtotal").textContent = ""; $("pista").textContent = ""; autollenado = false; $("fecha").value = hoy(); $("correo").value = c.correo || ""; mostrar(); };
       return fila;
     }));
     return;
@@ -303,6 +308,7 @@ onAuthStateChanged(auth, usuario => {
   esAdmin = false;
   $("sinCuenta").textContent = "";
   $("listaClientes").replaceChildren();
+  $("buscar").value = "";
   $("totalGeneral").textContent = "";
   if (!usuario) return mostrar();
   ver("login");
@@ -484,6 +490,8 @@ $("formAbono").onsubmit = e => {
   anotar("Abono", -pago, hoy());
   e.target.reset();
 };
+
+$("buscar").oninput = mostrar;
 
 $("volver").onclick = () => { idActual = null; mostrar(); };
 
