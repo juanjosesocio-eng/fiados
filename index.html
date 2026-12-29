@@ -177,7 +177,10 @@ function mostrarProductos() {
 
 // Sugerencias según el cliente abierto: primero su precio especial
 function mostrarSugerencias(cliente) {
-  $("sugerencias").replaceChildren(...productos.map(p => {
+  // Solo sugiere cuando ya se han escrito 2 letras de alguna palabra
+  const escrito = clave($("producto").value);
+  const coinciden = escrito.length < 2 ? [] : productos.filter(p => (" " + clave(p.nombre)).includes(" " + escrito));
+  $("sugerencias").replaceChildren(...coinciden.map(p => {
     const o = document.createElement("option");
     const propio = especial(cliente, clave(p.nombre));
     o.value = p.nombre;
@@ -418,6 +421,7 @@ function recordar(nombre, precio, como) {
 
 // Llena el valor solo; siempre se puede cambiar a mano
 $("producto").oninput = () => {
+  mostrarSugerencias(actual());
   const k = clave($("producto").value);
   const propio = especial(actual(), k);
   const precio = propio ?? productos.find(p => clave(p.nombre) === k)?.precio;
