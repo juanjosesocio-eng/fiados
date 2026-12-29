@@ -9,7 +9,9 @@
   :root { --fondo: #2B1B33; --tarjeta: #C8C0B7; --acento: #FF8C12; --claro: #F5F1EC; --oscuro: #1A0F20; }
   * { box-sizing: border-box; }
   body { font-family: system-ui, sans-serif; max-width: 640px; margin: 0 auto; padding: 16px; background: var(--fondo); color: var(--claro); min-height: 100vh; }
-  input, button { font-size: 16px; padding: 10px; border-radius: 10px; border: 1px solid var(--tarjeta); }
+  input, button, select { font-size: 16px; padding: 10px; border-radius: 10px; border: 1px solid var(--tarjeta); }
+  select { background: var(--claro); color: var(--oscuro); flex: 1; min-width: 160px; }
+  summary { cursor: pointer; margin: 16px 0 8px; font-weight: bold; }
   input { background: var(--claro); color: var(--oscuro); min-width: 0; }
   button { background: var(--acento); border-color: var(--acento); color: var(--oscuro); font-weight: bold; cursor: pointer; }
   button.gris { background: transparent; border-color: var(--tarjeta); color: var(--claro); }
@@ -46,6 +48,15 @@
   </form>
   <div class="encabezado"><span class="col-texto">Cliente</span><span class="col-valor">Debe</span></div>
   <div id="listaClientes"></div>
+  <details class="solo-admin">
+    <summary>Productos y precios normales</summary>
+    <form id="formProducto">
+      <input id="prodNombre" placeholder="Producto" required>
+      <input id="prodPrecio" type="number" min="1" step="1" placeholder="Precio normal" required>
+      <button>Guardar producto</button>
+    </form>
+    <div id="listaProductos"></div>
+  </details>
   <hr>
   <button class="gris solo-admin" id="descargar">Descargar copia</button>
   <button class="gris" id="salir">Cerrar sesión</button>
@@ -66,11 +77,18 @@
 
   <h3>Anotar fiado</h3>
   <form id="formFiado">
-    <input id="producto" placeholder="Producto" required>
+    <input id="producto" placeholder="Producto" list="sugerencias" autocomplete="off" required>
+    <datalist id="sugerencias"></datalist>
     <input id="valor" type="number" min="1" step="1" placeholder="Valor" required>
     <input id="fecha" type="date" required>
+    <select id="recordar">
+      <option value="">No guardar el precio</option>
+      <option value="normal">Guardar como precio normal (todos)</option>
+      <option value="especial">Guardar como especial de este cliente</option>
+    </select>
     <button>Anotar</button>
   </form>
+  <p id="pista"></p>
 
   <h3>Abonar o pagar</h3>
   <form id="formAbono">
@@ -83,6 +101,17 @@
   <h3>Historial</h3>
   <div class="encabezado"><span class="col-fecha">Fecha</span><span class="col-texto">Producto</span><span class="col-valor">Valor</span><span class="col-boton solo-admin"></span></div>
   <div id="historial"></div>
+  <button class="solo-admin oculto" id="archivar">Archivar cuenta pagada</button>
+
+  <details class="solo-admin">
+    <summary>Precios especiales de este cliente</summary>
+    <div id="listaEspeciales"></div>
+  </details>
+
+  <details id="cajaArchivo">
+    <summary>Cuentas archivadas</summary>
+    <div id="archivados"></div>
+  </details>
   <button class="rojo solo-admin" id="borrarCliente">Borrar este cliente</button>
 </section>
 
@@ -110,6 +139,10 @@ let clientes = [];
 let idActual = null; // el cliente que se está viendo
 let dejarDeEscuchar = null;
 let esAdmin = false;
+let productos = [];
+let dejarProductos = null;
+let autollenado = false; // true si el valor lo puso la lista
+const colProductos = collection(db, "productos");
 
 const $ = id => document.getElementById(id);
 const pesos = n => "$" + n.toLocaleString("es-CO");
@@ -121,6 +154,47 @@ function hoy() {
   const d = new Date();
   const dos = n => String(n).padStart(2, "0");
   return d.getFullYear() + "-" + dos(d.getMonth() + 1) + "-" + dos(d.getDate());
+}
+
+// Sin mayúsculas ni tildes: "Arroz" y "ARROZ" son lo mismo
+const clave = t => t.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+const especial = (c, k) => Object.hasOwn(c.precios || {}, k) ? c.precios[k] : null;
+
+function botonBorrar(alBorrar) {
+  const b = document.createElement("button");
+  b.className = "rojo";
+  b.textContent = "Borrar";
+  b.onclick = alBorrar;
+  return b;
+}
+
+function mostrarProductos() {
+  $("listaProductos").replaceChildren(...productos.map(p =>
+    crearFila(["col-texto", p.nombre], ["col-valor", pesos(p.precio)], ["col-boton", botonBorrar(() => {
+      if (confirm("¿Borrar " + p.nombre + " de la lista?")) deleteDoc(doc(db, "productos", p.id)).catch(fallo);
+    })])));
+}
+
+// Sugerencias según el cliente abierto: primero su precio especial
+function mostrarSugerencias(cliente) {
+  $("sugerencias").replaceChildren(...productos.map(p => {
+    const o = document.createElement("option");
+    const propio = especial(cliente, clave(p.nombre));
+    o.value = p.nombre;
+    o.label = pesos(propio ?? p.precio) + (propio !== null ? " (especial)" : "");
+    return o;
+  }));
+}
+
+function mostrarEspeciales(cliente) {
+  $("listaEspeciales").replaceChildren(...Object.entries(cliente.precios || {}).map(([k, precio]) => {
+    const nombre = productos.find(p => clave(p.nombre) === k)?.nombre || k;
+    return crearFila(["col-texto", nombre], ["col-valor", pesos(precio)], ["col-boton", botonBorrar(() => {
+      const precios = { ...cliente.precios };
+      delete precios[k];
+      updateDoc(doc(db, "clientes", cliente.id), { precios }).catch(fallo);
+    })]);
+  }));
 }
 
 // Arma una fila con una celda por columna
@@ -158,13 +232,20 @@ function mostrar() {
     $("listaClientes").replaceChildren(...clientes.map(c => {
       const fila = crearFila(["col-texto", c.nombre], ["col-valor", pesos(deuda(c))]);
       fila.classList.add("cliente");
-      fila.onclick = () => { idActual = c.id; $("fecha").value = hoy(); $("correo").value = c.correo || ""; mostrar(); };
+      fila.onclick = () => { idActual = c.id; $("formFiado").reset(); $("pista").textContent = ""; autollenado = false; $("fecha").value = hoy(); $("correo").value = c.correo || ""; mostrar(); };
       return fila;
     }));
     return;
   }
 
   ver("detalle");
+  mostrarSugerencias(cliente);
+  mostrarEspeciales(cliente);
+  const viejos = cliente.archivados || [];
+  $("cajaArchivo").classList.toggle("oculto", !viejos.length);
+  $("archivados").replaceChildren(...[...viejos].sort((a, b) => b.fecha.localeCompare(a.fecha)).map(m =>
+    crearFila(["col-fecha", fechaCorta(m.fecha)], ["col-texto", m.producto], ["col-valor", pesos(m.valor)])));
+  $("archivar").classList.toggle("oculto", !(cliente.movimientos.length && deuda(cliente) === 0));
   $("titulo").textContent = cliente.nombre;
   $("totalCliente").textContent = "Debe: " + pesos(deuda(cliente));
   $("sinCuenta").textContent = "";
@@ -195,6 +276,10 @@ $("salir").onclick = () => signOut(auth);
 onAuthStateChanged(auth, usuario => {
   if (dejarDeEscuchar) dejarDeEscuchar();
   dejarDeEscuchar = null;
+  if (dejarProductos) dejarProductos();
+  dejarProductos = null;
+  productos = [];
+  mostrarProductos();
   clientes = [];
   idActual = null;
   esAdmin = false;
@@ -211,6 +296,14 @@ onAuthStateChanged(auth, usuario => {
     clientes = datos.docs.map(d => ({ id: d.id, ...d.data() }))
       .sort((a, b) => a.nombre.localeCompare(b.nombre));
     mostrar();
+    if (admin && !dejarProductos) {
+      dejarProductos = onSnapshot(colProductos, lista => {
+        productos = lista.docs.map(d => ({ id: d.id, ...d.data() }))
+          .sort((a, b) => a.nombre.localeCompare(b.nombre));
+        mostrarProductos();
+        mostrar();
+      }, () => alert("No se pudo cargar la lista de productos. Revisa las reglas."));
+    }
   };
   // Primero se pide todo (solo lo permiten las reglas a los dueños).
   // Si lo rechazan, se pide únicamente lo del correo que entró.
@@ -300,9 +393,62 @@ $("formFiado").onsubmit = e => {
   e.preventDefault();
   const producto = $("producto").value.trim();
   if (!producto) return;
-  anotar(producto, Number($("valor").value), $("fecha").value);
+  const valor = Number($("valor").value);
+  anotar(producto, valor, $("fecha").value);
+  recordar(producto, valor, $("recordar").value);
   e.target.reset();
+  $("pista").textContent = "";
+  autollenado = false;
   $("fecha").value = hoy();
+};
+
+function guardarNormal(nombre, precio) {
+  const ya = productos.find(p => clave(p.nombre) === clave(nombre));
+  const tarea = ya ? updateDoc(doc(db, "productos", ya.id), { precio }) : addDoc(colProductos, { nombre, precio });
+  tarea.catch(fallo);
+}
+
+function recordar(nombre, precio, como) {
+  if (como === "normal") guardarNormal(nombre, precio);
+  if (como !== "especial") return;
+  const cliente = actual();
+  const precios = { ...cliente.precios, [clave(nombre)]: precio };
+  updateDoc(doc(db, "clientes", cliente.id), { precios }).catch(fallo);
+}
+
+// Llena el valor solo; siempre se puede cambiar a mano
+$("producto").oninput = () => {
+  const k = clave($("producto").value);
+  const propio = especial(actual(), k);
+  const precio = propio ?? productos.find(p => clave(p.nombre) === k)?.precio;
+  if (precio !== undefined) {
+    $("valor").value = precio;
+    autollenado = true;
+    $("pista").textContent = propio !== null ? "Precio especial de este cliente." : "Precio normal.";
+  } else {
+    if (autollenado) $("valor").value = "";
+    autollenado = false;
+    $("pista").textContent = "";
+  }
+};
+$("valor").oninput = () => { autollenado = false; $("pista").textContent = ""; };
+
+$("formProducto").onsubmit = e => {
+  e.preventDefault();
+  const nombre = $("prodNombre").value.trim();
+  if (!nombre) return;
+  guardarNormal(nombre, Number($("prodPrecio").value));
+  e.target.reset();
+};
+
+// Se quitan solo los movimientos que se archivan, por si otro celular anota a la vez
+$("archivar").onclick = () => {
+  const cliente = actual();
+  if (deuda(cliente) !== 0 || !confirm("¿Archivar la cuenta pagada de " + cliente.nombre + "?")) return;
+  updateDoc(doc(db, "clientes", cliente.id), {
+    movimientos: arrayRemove(...cliente.movimientos),
+    archivados: arrayUnion(...cliente.movimientos)
+  }).catch(fallo);
 };
 
 $("formAbono").onsubmit = e => {
@@ -328,7 +474,7 @@ $("borrarCliente").onclick = () => {
 
 $("descargar").onclick = () => {
   const enlace = document.createElement("a");
-  enlace.href = URL.createObjectURL(new Blob([JSON.stringify(clientes, null, 2)], { type: "application/json" }));
+  enlace.href = URL.createObjectURL(new Blob([JSON.stringify({ clientes, productos }, null, 2)], { type: "application/json" }));
   enlace.download = "copia-fiados-" + hoy() + ".json";
   enlace.click();
 };
