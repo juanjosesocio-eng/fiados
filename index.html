@@ -32,7 +32,12 @@
   .col-valor { width: 78px; flex: none; text-align: right; font-weight: bold; }
   .col-boton { width: 62px; flex: none; text-align: right; }
   .cliente { cursor: pointer; }
+  #recibo { background: #2FD07A; border-color: #2FD07A; width: 100%; display: flex; align-items: center; gap: 12px; padding: 14px 16px; text-align: left; font-size: 18px; }
+  #recibo svg { flex: none; }
+  #recibo small { display: block; font-weight: normal; font-size: 13px; }
+  #reciboListo:empty { display: none; }
   #buscar { width: 100%; margin-bottom: 8px; }
+  button.editar { background: transparent; border-color: var(--oscuro); color: var(--oscuro); padding: 4px 8px; font-size: 14px; margin-bottom: 6px; }
   .total { font-size: 26px; font-weight: bold; color: var(--acento); }
   .oculto, body.cliente-ve .solo-admin { display: none !important; }
 </style>
@@ -73,7 +78,11 @@
   <button class="gris" id="volver">← Volver</button>
   <h2 id="titulo"></h2>
   <p class="total" id="totalCliente"></p>
-  <button id="recibo">Descargar recibo</button>
+  <button id="recibo">
+    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M4 21h16"/></svg>
+    <span>Descargar recibo<small>Una foto de la cuenta para mandar por WhatsApp</small></span>
+  </button>
+  <p id="reciboListo" role="status"></p>
 
   <div class="solo-admin">
   <h3>Correo del cliente (para que vea su cuenta)</h3>
@@ -129,7 +138,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebas
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged }
   from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
 import { getFirestore, query, where, collection, doc, addDoc, updateDoc, deleteDoc,
-  onSnapshot, arrayUnion, arrayRemove }
+  onSnapshot, arrayUnion, arrayRemove, runTransaction }
   from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
 
 const firebaseConfig = {
@@ -282,8 +291,37 @@ function mostrar() {
       }
     };
     return crearFila(["col-fecha", fechaCorta(m.fecha)], ["col-texto", descripcion(m)],
-      ["col-valor", pesos(m.valor)], ["col-boton solo-admin", borrar]);
+      ["col-valor", pesos(m.valor)], ["col-boton solo-admin", botones(cliente, m, borrar)]);
   }).reverse());
+}
+
+// Botones de cada renglón del historial (los abonos no tienen precio que corregir)
+function botones(cliente, m, borrar) {
+  const caja = document.createElement("span");
+  if (m.valor > 0) {
+    const editar = document.createElement("button");
+    editar.className = "editar";
+    editar.textContent = "Editar";
+    editar.onclick = () => cambiarPrecio(cliente.id, m);
+    caja.append(editar);
+  }
+  caja.append(borrar);
+  return caja;
+}
+
+// Cambia el precio sin mover el renglón de su lugar ni cambiar la fecha
+function cambiarPrecio(idCliente, m) {
+  const cantidad = m.cantidad || 1;
+  const texto = prompt("Precio de una unidad de " + m.producto + ":", m.valor / cantidad);
+  if (texto === null) return;
+  const precio = Number(texto.replace(/[$.\s]/g, ""));
+  if (!Number.isInteger(precio) || precio < 1) return alert("Escribe solo el número, por ejemplo 2500.");
+  const ref = doc(db, "clientes", idCliente);
+  // La transacción lee lo último guardado, por si otro celular anotó mientras tanto
+  runTransaction(db, async t => {
+    const datos = (await t.get(ref)).data();
+    t.update(ref, { movimientos: datos.movimientos.map(x => x.id === m.id ? { ...x, valor: precio * cantidad } : x) });
+  }).catch(fallo);
 }
 
 // Cada movimiento lleva un id para que dos compras iguales no se confundan
@@ -399,6 +437,7 @@ $("recibo").onclick = () => {
   enlace.href = lienzo.toDataURL("image/png");
   enlace.download = "recibo-" + cliente.nombre + "-" + hoy() + ".png";
   enlace.click();
+  $("reciboListo").textContent = "✓ Recibo descargado. Búscalo en Descargas o en la galería.";
 };
 
 $("formCliente").onsubmit = e => {
@@ -493,7 +532,7 @@ $("formAbono").onsubmit = e => {
 
 $("buscar").oninput = mostrar;
 
-$("volver").onclick = () => { idActual = null; mostrar(); };
+$("volver").onclick = () => { $("reciboListo").textContent = ""; idActual = null; mostrar(); };
 
 $("borrarCliente").onclick = () => {
   const cliente = actual();
