@@ -19,6 +19,8 @@
   #borrarCliente { border-color: #ff9b9b; color: #ff9b9b; margin-top: 16px; }
   form { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
   form input { flex: 1; min-width: 130px; }
+  label { display: flex; align-items: center; gap: 6px; }
+  form #cantidad { flex: none; width: 80px; min-width: 0; }
   .fila, .encabezado { display: flex; align-items: center; gap: 10px; padding: 12px; }
   .fila { background: var(--tarjeta); color: var(--oscuro); margin-bottom: 8px; border-radius: 12px; }
   .encabezado { white-space: nowrap; color: var(--acento); font-weight: bold; font-size: 13px; text-transform: uppercase; padding-bottom: 6px; }
@@ -79,7 +81,8 @@
   <form id="formFiado">
     <input id="producto" placeholder="Producto" list="sugerencias" autocomplete="off" required>
     <datalist id="sugerencias"></datalist>
-    <input id="valor" type="number" min="1" step="1" placeholder="Valor" required>
+    <input id="valor" type="number" min="1" step="1" placeholder="Precio de una unidad" required>
+    <label>Cantidad <input id="cantidad" type="number" min="1" step="1" value="1" required></label>
     <input id="fecha" type="date" required>
     <select id="recordar">
       <option value="">No guardar el precio</option>
@@ -87,6 +90,7 @@
       <option value="especial">Guardar como especial de este cliente</option>
     </select>
     <button>Anotar</button>
+    <strong id="subtotal"></strong>
   </form>
   <p id="pista"></p>
 
@@ -200,6 +204,14 @@ function mostrarEspeciales(cliente) {
   }));
 }
 
+// "2 × Arroz" cuando hay más de una unidad
+const descripcion = m => m.cantidad > 1 ? m.cantidad + " × " + m.producto : m.producto;
+
+function mostrarSubtotal() {
+  const n = Number($("cantidad").value), v = Number($("valor").value);
+  $("subtotal").textContent = n > 1 && v > 0 ? "Total: " + pesos(n * v) : "";
+}
+
 // Arma una fila con una celda por columna
 function crearFila(...celdas) {
   const fila = document.createElement("div");
@@ -235,7 +247,7 @@ function mostrar() {
     $("listaClientes").replaceChildren(...clientes.map(c => {
       const fila = crearFila(["col-texto", c.nombre], ["col-valor", pesos(deuda(c))]);
       fila.classList.add("cliente");
-      fila.onclick = () => { idActual = c.id; $("formFiado").reset(); $("pista").textContent = ""; autollenado = false; $("fecha").value = hoy(); $("correo").value = c.correo || ""; mostrar(); };
+      fila.onclick = () => { idActual = c.id; $("formFiado").reset(); $("subtotal").textContent = ""; $("pista").textContent = ""; autollenado = false; $("fecha").value = hoy(); $("correo").value = c.correo || ""; mostrar(); };
       return fila;
     }));
     return;
@@ -247,7 +259,7 @@ function mostrar() {
   const viejos = cliente.archivados || [];
   $("cajaArchivo").classList.toggle("oculto", !viejos.length);
   $("archivados").replaceChildren(...[...viejos].sort((a, b) => b.fecha.localeCompare(a.fecha)).map(m =>
-    crearFila(["col-fecha", fechaCorta(m.fecha)], ["col-texto", m.producto], ["col-valor", pesos(m.valor)])));
+    crearFila(["col-fecha", fechaCorta(m.fecha)], ["col-texto", descripcion(m)], ["col-valor", pesos(m.valor)])));
   $("archivar").classList.toggle("oculto", !(cliente.movimientos.length && deuda(cliente) === 0));
   $("titulo").textContent = cliente.nombre;
   $("totalCliente").textContent = "Debe: " + pesos(deuda(cliente));
@@ -261,14 +273,14 @@ function mostrar() {
         updateDoc(doc(db, "clientes", cliente.id), { movimientos: arrayRemove(m) }).catch(fallo);
       }
     };
-    return crearFila(["col-fecha", fechaCorta(m.fecha)], ["col-texto", m.producto],
+    return crearFila(["col-fecha", fechaCorta(m.fecha)], ["col-texto", descripcion(m)],
       ["col-valor", pesos(m.valor)], ["col-boton solo-admin", borrar]);
   }).reverse());
 }
 
 // Cada movimiento lleva un id para que dos compras iguales no se confundan
-function anotar(producto, valor, fecha) {
-  const movimiento = { id: crypto.randomUUID(), producto, valor, fecha };
+function anotar(producto, valor, fecha, cantidad = 1) {
+  const movimiento = { id: crypto.randomUUID(), producto, valor, fecha, cantidad };
   updateDoc(doc(db, "clientes", idActual), { movimientos: arrayUnion(movimiento) }).catch(fallo);
 }
 
@@ -345,7 +357,7 @@ $("recibo").onclick = () => {
     }
     return lineas;
   };
-  const lineas = filas.map(m => partir(m.producto));
+  const lineas = filas.map(m => partir(descripcion(m)));
   lienzo.width = 640;
   lienzo.height = 260 + lineas.reduce((t, l) => t + l.length * 30 + 8, 0);
 
@@ -397,9 +409,11 @@ $("formFiado").onsubmit = e => {
   const producto = $("producto").value.trim();
   if (!producto) return;
   const valor = Number($("valor").value);
-  anotar(producto, valor, $("fecha").value);
+  const cantidad = Number($("cantidad").value);
+  anotar(producto, valor * cantidad, $("fecha").value, cantidad);
   recordar(producto, valor, $("recordar").value);
   e.target.reset();
+  $("subtotal").textContent = "";
   $("pista").textContent = "";
   autollenado = false;
   $("fecha").value = hoy();
@@ -434,8 +448,10 @@ $("producto").oninput = () => {
     autollenado = false;
     $("pista").textContent = "";
   }
+  mostrarSubtotal();
 };
-$("valor").oninput = () => { autollenado = false; $("pista").textContent = ""; };
+$("valor").oninput = () => { autollenado = false; $("pista").textContent = ""; mostrarSubtotal(); };
+$("cantidad").oninput = mostrarSubtotal;
 
 $("formProducto").onsubmit = e => {
   e.preventDefault();
